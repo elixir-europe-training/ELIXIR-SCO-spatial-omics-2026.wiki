@@ -75,7 +75,8 @@ The parts that matter for environments and containers:
 ELIXIR-SCO-spatial-omics-2026/
 ├── docker/
 │   ├── README.md              # brief version of these instructions
-│   ├── download_labs.sh       # participant helper to fetch practicals into the container
+│   ├── download_labs.sh       # participant helper to fetch practicals + datasets into the container
+│   ├── practical_data.tsv     # maps each practical to its Zenodo dataset URL(s)
 │   ├── jupyter/Dockerfile     # builds a JupyterLab image for a practical
 │   └── rstudio/Dockerfile     # builds an RStudio Server image (used by practical 7)
 ├── practicals/
@@ -84,7 +85,10 @@ ELIXIR-SCO-spatial-omics-2026/
 │   │   │   ├── pixi.toml       # <- you edit this: declared dependencies
 │   │   │   └── pixi.lock       # <- generated: fully pinned, reproducible
 │   │   └── *.ipynb             # the notebook(s) for the practical
-│   ├── practical_2/ … practical_9/   (same shape)
+│   ├── practical_2/ … practical_5/, practical_8/, practical_9/   (same shape)
+│   ├── practical_6_part1/
+│   ├── practical_6_part2/      # practical 6 is split across two folders, each with its own env/
+│   ├── practical_7/             # RStudio practical
 │   └── ...
 ├── scripts/
 │   └── run_docker_image_jupyter.sh   # old local run command, to be deleted
@@ -92,13 +96,13 @@ ELIXIR-SCO-spatial-omics-2026/
     └── build_push.yml         # CI: builds & pushes all images to GHCR
 ```
 
-Every practical has its own `env/` directory containing exactly two Pixi files: `pixi.toml` (what you edit) and `pixi.lock` (what Pixi generates). Replace `X` with the practical number throughout this guide.
+Every practical has its own `env/` directory containing exactly two Pixi files: `pixi.toml` (what you edit) and `pixi.lock` (what Pixi generates). Replace `X` with the practical number throughout this guide. **Exception:** practical 6 has no single `practical_6/` folder — it's split into `practical_6_part1/` and `practical_6_part2/`, each with its own `env/`, notebooks, and (as covered below) its own Docker image.
 
 ---
 
 ## Part 1: Creating and editing a Pixi environment
 
-Each practical's environment lives in `practicals/practical_X/env/`. Out of the box it contains a minimal environment that lets **JupyterLab** (or **RStudio**) run; you extend it with whatever packages your practical needs.
+Each practical's environment lives in `practicals/practical_X/env/` (for practical 6, use `practical_6_part1/env/` or `practical_6_part2/env/`). Out of the box it contains a minimal environment that lets **JupyterLab** (or **RStudio**) run; you extend it with whatever packages your practical needs.
 
 ### 1a. Add packages
 
@@ -210,10 +214,14 @@ Two Dockerfiles turn a practical's environment into a runnable image:
 
 | Dockerfile | IDE it launches | Port | Used by |
 |------------|-----------------|------|---------|
-| `docker/jupyter/Dockerfile` | JupyterLab | `8888` | Python practicals (0, 2, 3, 4, 5, 8, 9) |
+| `docker/jupyter/Dockerfile` | JupyterLab | `8888` | Python practicals (0, 2, 3, 4, 5, 8, 9), plus practical 6's two halves (`6_part1`, `6_part2`) |
 | `docker/rstudio/Dockerfile` | RStudio Server | `8787` | R practicals (7) |
 
 Both use a **multi-stage build**: a Pixi build stage runs `pixi install --locked` for the practical you select, then the environment is copied into a slim Ubuntu runtime image that starts the IDE. They pick which practical to build via the `PRAC` build argument, which points at `practicals/practical_${PRAC}/env/`.
+
+Both Dockerfiles also bake `docker/download_labs.sh` **and** `docker/practical_data.tsv` into the image (as `~/download-labs.sh` and `~/practical_data.tsv`), so changing either file requires rebuilding the image for participants to see the update (CI does this for you, see [Part 6](#part-6--automated-builds-github-actions--ghcr)).
+
+> **Practical 6 note:** there's no `practical_6/env/`, since practical 6 is split into `practical_6_part1/` and `practical_6_part2/`. Build it as **two independent images**, one per part, passing `PRAC=6_part1` and `PRAC=6_part2` respectively.
 
 ### Build a Jupyter image
 
@@ -224,6 +232,24 @@ docker build \
   --platform linux/amd64 \
   --build-arg PRAC=X \
   -t <YOUR-DOCKERHUB-ID>/elixir-prac-X:<version> \
+  -f docker/jupyter/Dockerfile \
+  .
+```
+
+### Build practical 6 (split into two images)
+
+```bash
+docker build \
+  --platform linux/amd64 \
+  --build-arg PRAC=6_part1 \
+  -t <YOUR-DOCKERHUB-ID>/elixir-prac-6-part1:<version> \
+  -f docker/jupyter/Dockerfile \
+  .
+
+docker build \
+  --platform linux/amd64 \
+  --build-arg PRAC=6_part2 \
+  -t <YOUR-DOCKERHUB-ID>/elixir-prac-6-part2:<version> \
   -f docker/jupyter/Dockerfile \
   .
 ```
@@ -240,7 +266,7 @@ docker build \
 ```
 
 Replace:
-- `X`: the practical number (e.g. `0`).
+- `X`: the practical number (e.g. `0`), or `6_part1`/`6_part2` for practical 6.
 - `<YOUR-DOCKERHUB-ID>`: your Docker Hub username (only needed if you push manually; CI pushes to GHCR instead).
 - `<version>`: a version tag such as `v1.0`. **Bump this every time you change the environment** (see the versioning note in [Part 5](#part-5--running-a-container-on-scilifelab-serve)).
 
@@ -289,6 +315,7 @@ Open <http://localhost:8787>. If asked, log in with username **`rstudio`** / pas
 - Does the IDE load in the browser?
 - Can you import/library-load your practical's key packages?
 - Does the notebook/script for the practical run end to end?
+- If your practical has a dataset registered in `practical_data.tsv`, does `bash ~/download-labs.sh <N>` inside the container fetch it correctly into `work/data/`?
 
 ---
 
@@ -313,8 +340,8 @@ Default Serve accounts are capped at **5 GB memory and 2 CPUs**, which is not en
 
 ### Notes when running on Serve
 - **JupyterLab password:** `spatial`.
-- **Versioning is mandatory.** If you update the environment and rebuild the image but keep the *same* version tag, **Serve will not pick up the new image**. Always publish a new version tag and point the app at it.
-- **Fetching materials:** use the download script (below) to pull the notebooks/scripts and data into `/home/nbis/work`. It fetches from the repo's **`main`** branch by default.
+- **Versioning is mandatory.** If you update the environment (or `download_labs.sh`/`practical_data.tsv`) and rebuild the image but keep the *same* version tag, **Serve will not pick up the new image**. Always publish a new version tag and point the app at it.
+- **Fetching materials:** use the download script (below) to pull the notebooks/scripts *and* their datasets into `/home/nbis/work`. It fetches from the repo's **`main`** branch by default, and downloads each practical's registered Zenodo dataset(s) automatically into `work/data/`.
 - **Disk quota / deleted files:** deleting files in the Serve GUI doesn't always free space. If you hit quota problems, check `/home/nbis/work/.Trash-1000/` and empty it if it holds large files.
 
 ---
@@ -328,15 +355,17 @@ On every push to `main` that touches any of:
 - `docker/jupyter/**`
 - `docker/rstudio/**`
 - `docker/download_labs.sh`
+- `docker/practical_data.tsv` ← both files are baked into the image, so editing datasets triggers a rebuild too
 - `practicals/*/env/**`  ← editing a `pixi.toml`/`pixi.lock` triggers a rebuild
 - `.github/workflows/build_push.yml`
 
 ### What it builds
-A build matrix creates one image per practical with the right IDE:
+A build matrix creates one image per practical (or per split practical 6, which is two images) with the right IDE:
 
 | Practical | IDE |
 |-----------|-----|
 | 0, 2, 3, 4, 5, 8, 9 | Jupyter |
+| 6_part1, 6_part2 | Jupyter (built and tagged as two separate images) |
 | 7 | RStudio |
 
 (Practical 1 is intentionally absent.)
@@ -349,20 +378,29 @@ practical-<N>-<ide>-<UTC-timestamp>    e.g. practical-0-jupyter-20260703-101500
 practical-<N>-<ide>-latest             e.g. practical-0-jupyter-latest
 ```
 
+For practical 6, `<N>` is `6_part1` or `6_part2` (e.g. `practical-6_part1-jupyter-latest`).
+
 Because Serve caches by tag, prefer pointing production apps at a **specific timestamped tag** rather than `-latest`, so an app doesn't silently change under participants.
 
 ### Practical takeaway
-To ship an environment change: **edit `pixi.toml`, commit `pixi.toml` + `pixi.lock`, and push to `main`.** CI rebuilds and pushes the image; you then point (or re-point) the Serve app at the new tag.
+To ship an environment change: **edit `pixi.toml`, commit `pixi.toml` + `pixi.lock`, and push to `main`.** CI rebuilds and pushes the image; you then point (or re-point) the Serve app at the new tag. The same applies if you edit `practical_data.tsv` to add/change a dataset: push to `main` and CI rebuilds the affected image(s) so the new manifest is baked in.
 
 ---
 
 ## The download script (`download_labs.sh`)
 
-`docker/download_labs.sh` lets participants fetch practicals from GitHub into the container's `work/` directory. It's baked into every image (as `~/download-labs.sh`) and can run interactively or with arguments.
+`docker/download_labs.sh` lets participants fetch practicals — and now, automatically, their datasets — from GitHub into the container's `work/` directory. It's baked into every image (as `~/download-labs.sh`, alongside `~/practical_data.tsv`) and can run interactively or with arguments.
 
 ```bash
 bash download_labs.sh [OPTIONS] [COMMAND]
 ```
+
+### How it works
+
+- The repo is **not** `git clone`d. The script downloads the GitHub repo's **archive tarball** for the chosen branch once per run (to a temp file, with a progress bar), and extracts every requested practical from that single cached copy, so asking for several practicals in one run doesn't re-download the whole repo each time.
+- Practical 6 is split into two folders in the repo (`practical_6_part1`, `practical_6_part2`). The script treats plain `6` as shorthand for "both parts": it downloads/resets `practical_6_part1` and `practical_6_part2` together. You can still target a single half with `6_part1` or `6_part2`.
+- If the practical has one or more datasets registered in the manifest (`practical_data.tsv`, see [Practical data & Zenodo](#practical-data--zenodo) below), those are downloaded and extracted automatically into a **central `work/data/` directory**, named after each dataset's own archive (e.g. `work/data/Practical0/`), so notebooks reference one stable path regardless of which practical(s) asked for it.
+- Each dataset is fetched **only once**: two practicals pointing at the same URL share the download instead of fetching it twice. `reset <N>` only removes the practical's own notebooks/scripts, not the shared data in `work/data/`, so resetting one practical never deletes data another practical still needs.
 
 ### Options (place **before** the command)
 
@@ -373,15 +411,19 @@ bash download_labs.sh [OPTIONS] [COMMAND]
 | `-p` | `--parent` | `practicals` | Folder in the repo holding the practicals |
 | `-n` | `--n-practicals` | `10` | Total number of practicals (status view / reset-all) |
 | `-d` | `--dest` | `work/` | Local destination directory |
+| `-f` | `--data-file` | `practical_data.tsv` (next to the script) | TSV manifest mapping practicals to their Zenodo dataset URL(s) |
 
 ### Commands
 
 | Command | Description |
 |---------|-------------|
 | *(none)* | Open the interactive menu |
-| `all` | Download all practicals |
+| `all` | Download all practicals (and their registered datasets) |
 | `0 3 7` | Download specific practicals by number |
+| `6` | Download **both** halves of practical 6 (`practical_6_part1` + `practical_6_part2`) |
+| `6_part1` | Download only `practical_6_part1` |
 | `reset 2` | Delete practical 2 |
+| `reset 6` | Delete both halves of practical 6 |
 | `reset all` | Delete all practicals |
 
 ### Examples
@@ -396,15 +438,45 @@ bash download_labs.sh --dest ~/practicals all
 # Practicals 0 and 3 from a feature branch
 bash download_labs.sh -b dev 0 3
 
+# Only the first half of practical 6
+bash download_labs.sh 6_part1
+
 # Reset practical 5
 bash download_labs.sh reset 5
+
+# Point at a custom dataset manifest
+bash download_labs.sh --data-file my_data.tsv 0
 ```
 
 ---
 
 ## Practical data & Zenodo
 
-If your practical needs large datasets, they will be hosted on **Zenodo** rather than committed to the repo. Let the maintainers know which files you need uploaded; they'll consolidate everything into a central Zenodo page and wire the files into the download script. If you need a dataset added sooner, open an issue requesting it.
+Large datasets are hosted on **Zenodo** (or another stable URL) rather than committed to the repo, and are wired into the download script through a manifest file, `docker/practical_data.tsv`, which the download script reads automatically.
+
+### The manifest format
+
+`practical_data.tsv` is a **tab-separated** file with one row per practical:
+
+```
+Practical	URL
+practical_0	https://zenodo.org/records/17641420/files/Practical0.zip?download=1
+practical_4	https://zenodo.org/records/22081261/files/data.zip?download=1,https://celltypist.cog.sanger.ac.uk/models/Adult_MouseBrain_Yao/v1/Mouse_Whole_Brain.pkl
+```
+
+- Column 1 is the practical directory name exactly as it appears under `practicals/` (`practical_0`, `practical_6_part1`, …); column 2 is one or more direct download URLs.
+- Multiple files for one practical are **comma-separated** in column 2.
+- The header row, blank lines, and lines starting with `#` are ignored.
+- Use a real **tab** between the two columns, not spaces, or the row is silently skipped.
+- Point two different practicals at the **same URL** to share a dataset: it's downloaded and extracted only once, and both practicals get a reference to the same `work/data/<ArchiveName>/` folder.
+
+When `download_labs.sh` downloads a practical, it looks up its row(s) in this file, downloads each URL, recognizes common archive types (`.zip`, `.tar`/`.tar.gz`/`.tar.bz2`/`.tar.xz`, `.gz`, `.bz2`, `.xz` — anything else is kept as a plain file), and extracts it into `work/data/<ArchiveName>/`, where `<ArchiveName>` is the archive's filename stem (e.g. `Practical0.zip` → `work/data/Practical0/`). Reference that central path from your notebook.
+
+### Adding a dataset for your practical
+
+1. Get the file(s) onto Zenodo (or another stable host). If you need something uploaded to the shared Zenodo record, let the maintainers know and they'll consolidate it there — or open an issue if you need it added sooner.
+2. Add a row to `docker/practical_data.tsv` mapping your practical's folder name to its download URL(s).
+3. Commit `practical_data.tsv` and push to `main`. Because the file is **baked into every image at build time**, this also triggers CI to rebuild the affected practical image(s) (see [Part 6](#part-6--automated-builds-github-actions--ghcr)) — editing the TSV alone, without a rebuilt/re-tagged image on Serve, won't reach participants.
 
 ---
 
@@ -431,7 +503,12 @@ Always pass `--platform linux/amd64`.
 **"Where's the Jupyter password/token?"**
 Password is `spatial`; the token is disabled. For RStudio, if prompted, it's user `rstudio` / password `rstudio`.
 
+**A practical's dataset didn't download, or the wrong one shows up.**
+Check `docker/practical_data.tsv`: column 1 must match the practical's folder name exactly (e.g. `practical_6_part1`, not `practical_6`), the two columns must be separated by a real **tab** (not spaces), and the row must not start with `#`. Also confirm the image you're running was rebuilt *after* the TSV changed, since the manifest is baked into the image at build time.
+
+**I edited `practical_data.tsv` but participants still get the old dataset list.**
+The manifest is copied into the image when it's built, so editing the TSV alone doesn't change a container that's already running or deployed on Serve. Push to `main`, wait for CI to rebuild the practical's image, then re-point the Serve app at the new tag.
+
 ---
 
 *Questions or gaps in this page? Open an issue or ping the maintainers. This wiki mirrors and expands on `docker/README.md` in the repo.*
-
