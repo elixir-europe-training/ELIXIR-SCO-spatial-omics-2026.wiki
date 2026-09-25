@@ -48,6 +48,8 @@ The table below shows the `-latest` tag for each practical: fine for quick testi
 
 Practical 6 is split into two independent containers/apps: treat `6_part1` and `6_part2` as two separate things to launch and test.
 
+Some of these practicals depend on the output of the previous ones, so it's ideal to run them in order.
+
 ## 3. Prerequisites
 
 - A Serve account: <https://serve.scilifelab.se/signup/>
